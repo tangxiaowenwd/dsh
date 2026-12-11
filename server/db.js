@@ -4,11 +4,15 @@
  */
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-export const DATA_DIR = join(__dirname, '..', 'data')
+// 桌面程序（Electron）下安装目录只读，主进程会通过 TASKFLOW_DATA_DIR 指到用户数据目录；
+// 独立 CLI / DSH 插件模式沿用仓库内的 data/。
+export const DATA_DIR = process.env.TASKFLOW_DATA_DIR
+  ? resolve(process.env.TASKFLOW_DATA_DIR)
+  : join(__dirname, '..', 'data')
 mkdirSync(DATA_DIR, { recursive: true })
 
 let db

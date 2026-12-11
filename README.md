@@ -68,6 +68,45 @@ npm start
 
 浏览器打开 `http://127.0.0.1:8899/`。
 
+## 桌面版（Windows 可执行程序）
+
+不需要装 Node、不需要装 DSH，双击即用。
+
+### 使用
+
+两种分发包，按需选一个（都在 `desktop/dist/`）：
+
+| 产物 | 形态 | 说明 |
+|---|---|---|
+| `TaskFlow-Workbench-1.0.0.exe` | 单文件便携版（92 MB） | 双击即用，启动时自解包到临时目录，稍慢几秒 |
+| `TaskFlow-Workbench-1.0.0-win-x64.zip` | 免安装目录版（140 MB） | 解压后双击 `TaskFlow Workbench.exe`，启动更快，图标/版本信息完整 |
+
+- 数据和配置写在用户目录，不污染安装位置：
+  - `%APPDATA%\TaskFlowWorkbench\data\` —— SQLite 库、执行日志
+  - `%APPDATA%\TaskFlowWorkbench\desktop-config.json` —— EasyTest 根目录等配置
+- 应用菜单：
+  - **文件 → 选择 EasyTest 目录…** 指定 easytest 根目录（含 `projects` 的那个），重启生效；首次启动会自动探测 `D:\workspace\easytest` 等常见位置
+  - **文件 → 打开数据目录**、**帮助 → 打开日志目录** 直接定位文件
+  - **帮助 → 关于** 显示当前端口、数据目录、EasyTest 路径
+- 关闭最后一个窗口即退出，内嵌服务同步关闭，不会残留 8899 端口占用。
+- 单实例运行：再次双击只会聚焦已有窗口，不会开出第二个进程抢同一个数据库。
+
+### 构建
+
+```bash
+cd desktop
+npm install
+npm run start              # 开发态直接跑（不打包）
+npm run pack               # 只生成 dist/win-unpacked 目录
+npm run dist               # 生成 dist/TaskFlow-Workbench-1.0.0.exe（单文件便携版）
+```
+
+目录版（带自定义图标）做法：先 `npm run pack`，用 `rcedit-x64.exe` 给 `dist/win-unpacked/TaskFlow Workbench.exe` 写图标与版本信息，再 7z 压缩整个目录；如需单文件版，用 `electron-builder --win portable --prepackaged dist/win-unpacked` 直接复用该目录。
+
+实现方式：Electron 主进程在**同一进程内** `import` 本地服务（复用根目录 `server/`，不重复实现业务），窗口加载 `http://127.0.0.1:8899/`；打包时 `server/`、`public/` 经 `extraResources` 复制到 `resources/` 下，`main.cjs` 用 `TASKFLOW_DATA_DIR` / `TASKFLOW_PUBLIC_DIR` 指路。
+
+> 打包排错：`electron-builder` 首次要解压 `winCodeSign`（含 macOS 符号链接），Windows 无权限时 7z 会报“无法创建符号链接”。用 `7za.exe x -bd <hash>.7z -o<hash>` 手动解压到缓存目录后重跑即可，`rcedit-x64.exe` 解出来就够用。
+
 ## 本地执行说明（与原系统差异）
 
 原系统任务 = 一个 Jenkins job（参数 `taskid` / `BRANCH` / `Repository_URL`）。本插件改为：

@@ -4,6 +4,10 @@ data/
 # Node 依赖
 node_modules/
 
+# 桌面程序打包产物
+desktop/dist/
+desktop/icon-preview.png
+
 # 编辑器 / 系统文件
 .DS_Store
 Thumbs.db

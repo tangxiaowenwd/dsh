@@ -1,0 +1,67 @@
+{
+  "name": "taskflow-workbench-desktop",
+  "productName": "TaskFlow Workbench",
+  "version": "1.0.0",
+  "description": "TaskFlow 工作台 —— 任务、流水线、EasyTest 用例的本地桌面客户端",
+  "main": "main.cjs",
+  "license": "MIT",
+  "author": "tangxiaowenwd",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^38.8.6",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "cn.tangxiaowen.taskflow",
+    "productName": "TaskFlow Workbench",
+    "copyright": "MIT",
+    "directories": {
+      "output": "dist",
+      "buildResources": "."
+    },
+    "files": [
+      "main.cjs",
+      "icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../server",
+        "to": "app-server",
+        "filter": [
+          "**/*.js"
+        ]
+      },
+      {
+        "from": "../public",
+        "to": "app-public"
+      }
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "TaskFlow-Workbench-${version}.exe",
+      "requestExecutionLevel": "user"
+    },
+    "compression": "normal",
+    "nsis": {
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico"
+    }
+  }
+}

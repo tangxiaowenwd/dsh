@@ -14,7 +14,10 @@ import { restore } from './scheduler.js'
 import { handleApi, handleLogStream, handleStateStream } from './api/router.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const PUBLIC_DIR = resolve(join(__dirname, '..', 'public'))
+// 桌面程序打包后 public 位于 resources/ 下，由主进程通过 TASKFLOW_PUBLIC_DIR 指定。
+const PUBLIC_DIR = process.env.TASKFLOW_PUBLIC_DIR
+  ? resolve(process.env.TASKFLOW_PUBLIC_DIR)
+  : resolve(join(__dirname, '..', 'public'))
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
