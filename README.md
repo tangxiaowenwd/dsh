@@ -12,7 +12,8 @@
 | 定时调度 | 秒级 Cron，支持 5/6/7 字段、`*/N`、多空格、月份英文缩写；**重启后从 DB 自动恢复** |
 | 历史与分析 | histask / hispipe 历史、结果分析入口 |
 | QA 管理 | 用例、缺陷、项目、环境、节点、审计日志 |
-| 前端 | 原样复用 platform-server 的 Vue3 + Element Plus 构建产物（29M），风格/功能 100% 一致 |
+| EasyTest 集成 | 扫描本地 easytest(pytest) 用例入库、展示、一键运行，复用任务/历史/日志/流水线全链路 |
+| 前端 | 原样复用 platform-server 的 Vue3 + Element Plus 构建产物（29M），风格/功能 100% 一致；右下角 🧪 浮层提供 EasyTest 工作台 |
 
 `/api/v1/*` 接口与原系统对齐；前端 `VITE_APP_BASE_API` 为空，同源相对路径访问本地服务。
 
@@ -78,6 +79,25 @@ npm start
 - 同名任务防重入；流水线按 Groups/Loop/Independent 顺序推进
 
 Jenkins / GitLab / 禅道 / 性能 / 硬件等页面保留（风格一致），后端返回空数据占位，不影响任务流水线主流程。
+
+## EasyTest(Python) 集成
+
+对接本地 `easytest`（pytest 框架），把"扫描用例 → 展示 → 点击运行 → 任务/历史/日志/流水线/结果"整条链路打通。
+
+**默认路径**：`D:\workspace\easytest`，可用环境变量覆盖：`EASYTEST_ROOT`、`EASYTEST_PYTHON`。
+
+**入口**：打开工作台后，点右下角 🧪 浮层 → 「扫描用例」把 `projects/**/test_*.py` 的 pytest 用例解析入库（2200+ 用例 / 616 文件），列表中即可搜索、分页、点「▶ 运行」。
+
+**运行方式**：点击运行会生成一个任务（`taskgroups[].m` = `cd /d <easytest> && python -m pytest --no-header -q -k <用例名> ./projects`），走本地执行引擎真实执行：日志落盘 + SSE 实时推送，历史写入 `histask`，失败照实记为 `FAIL`。也可把这些任务加入流水线做串行/并行编排。
+
+> 用例依赖真实存储集群（SSH 节点 / HTTP API / 测试床），本地无环境时用例会失败（`FAIL`），这是预期——链路本身是通的；有测试床时可 PASS。
+
+**相关 API**：
+- `POST /api/v1/easytest/scan` — 扫描入库
+- `POST /api/v1/easytest/run` — `{ids:[...]}` 运行用例
+- `GET /api/v1/easytest/config` — 查看 root/python 配置
+
+**依赖**：easytest 的 `conftest.py` 需要 `pytest colorlog requests pyyaml paramiko pymysql minio boto3 ldap3 openpyxl pandas numpy matplotlib prometheus-api-client prometheus-client`。扫描为静态解析不依赖它们；运行需先 `pip install` 上述包。
 
 ## 数据
 

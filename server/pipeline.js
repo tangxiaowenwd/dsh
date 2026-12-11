@@ -41,6 +41,7 @@ export async function startPipeline(name, { env, param, runMode, owner, branch }
   runningPipes.set(pipeId, {
     name, pipeId, status: 'RUNNING', stages: [], current: 0,
     plan: buildPlan(groups, loopBody, independent), failed: false,
+    stageTaskIndex: 0, stageIds: [], running: 0,
   })
   run("UPDATE hispipe SET status='RUNNING' WHERE id=?", [pipeId])
   await advance(pipeId)
@@ -68,7 +69,7 @@ function buildPlan(groups, loopBody, independent) {
   return plan
 }
 
-/** 推进到下一阶段。 */
+/** 推进到下一阶段。串行阶段逐个启动；并行阶段一次性启动。 */
 async function advance(pipeId) {
   const ctx = runningPipes.get(pipeId)
   if (!ctx) return
@@ -80,26 +81,54 @@ async function advance(pipeId) {
     return
   }
   const stage = ctx.plan[ctx.current]
-  const paramMerge = { BRANCH: ctx.branch }
-  const ids = []
-  for (const t of stage.tasks) {
-    if (!t || !t.name) continue
-    const r = startTask(t.name, {
-      runMode: '流水线', owner: `流水线:${ctx.name}`, pipelineId: pipeId,
-      param: { ...paramMerge, ...(typeof t.param === 'object' ? t.param : {}) },
-    })
-    if (r.ok) {
-      ids.push(r.id)
-      taskBinding.set(r.id, { pipeId, stageIndex: ctx.current, strategy: stage.strategy, runway: stage.runway })
-    } else if (stage.strategy === 'fail-fast') {
-      ctx.failed = true
+
+  if (stage.runway === 'parallel') {
+    // 并行阶段：一次性启动全部（仅首次进入时）
+    if (ctx.stageIds.length === 0) {
+      for (const t of stage.tasks) {
+        if (!t || !t.name) continue
+        const r = startTask(t.name, {
+          runMode: '流水线', owner: `流水线:${ctx.name}`, pipelineId: pipeId,
+          param: { ...(ctx.branch ? { BRANCH: ctx.branch } : {}), ...(typeof t.param === 'object' ? t.param : {}) },
+        })
+        if (r.ok) {
+          ctx.stageIds.push(r.id)
+          taskBinding.set(r.id, { pipeId, stageIndex: ctx.current })
+        } else if (stage.strategy === 'fail-fast') {
+          ctx.failed = true
+        }
+      }
+      ctx.running = ctx.stageIds.length
+      if (ctx.running === 0) { ctx.current++; return advance(pipeId) }
     }
+    return
   }
-  ctx.pending = ids
-  ctx.awaiting = stage.runway === 'parallel' ? ids.length : 1
-  ctx.done = 0
-  // 串行阶段只等第一个完成；并行阶段等全部完成
-  if (ids.length === 0) { ctx.current++; advance(pipeId) }
+
+  // 串行阶段：逐个启动，上一个完成后才启动下一个
+  if (ctx.running === 0 && ctx.stageTaskIndex < stage.tasks.length) {
+    const t = stage.tasks[ctx.stageTaskIndex]
+    ctx.stageTaskIndex++ // 启动即递增，避免同一任务被反复启动
+    if (t && t.name) {
+      const r = startTask(t.name, {
+        runMode: '流水线', owner: `流水线:${ctx.name}`, pipelineId: pipeId,
+        param: { ...(ctx.branch ? { BRANCH: ctx.branch } : {}), ...(typeof t.param === 'object' ? t.param : {}) },
+      })
+      if (r.ok) {
+        ctx.stageIds.push(r.id)
+        taskBinding.set(r.id, { pipeId, stageIndex: ctx.current })
+        ctx.running = 1
+        return
+      }
+      ctx.failed = true // 无法启动视为失败
+      return advance(pipeId) // 继续尝试下一个
+    }
+    // 空任务名跳过，继续下一个
+    return advance(pipeId)
+  }
+  if (ctx.running > 0) return
+  // 本阶段结束
+  ctx.current++; ctx.stageTaskIndex = 0; ctx.stageIds = []; ctx.running = 0
+  return advance(pipeId)
 }
 
 /** 由 executor 在任务终态时回调。 */
@@ -109,13 +138,25 @@ export async function onTaskFinished(histaskId, status) {
   taskBinding.delete(histaskId)
   const ctx = runningPipes.get(binding.pipeId)
   if (!ctx) return
-  if (status !== STATUS.SUCCESS && status !== STATUS.COMPLETED) ctx.failed = true
-  ctx.done++
-  const need = binding.runway === 'parallel' ? (ctx.pending?.length || 1) : 1
-  if (ctx.done >= need) {
-    ctx.current++
-    await advance(binding.pipeId)
+  const stage = ctx.plan[binding.stageIndex]
+  if (!stage) return
+  if (status !== STATUS.SUCCESS && status !== STATUS.COMPLETED) {
+    ctx.failed = true
+    // fail-fast：跳过本阶段剩余任务
+    if (stage.strategy === 'fail-fast' && stage.runway !== 'parallel') {
+      ctx.stageTaskIndex = stage.tasks.length
+    }
   }
+  ctx.running = Math.max(0, ctx.running - 1)
+  if (ctx.running > 0) return // 并行阶段仍有任务在跑
+
+  // 本阶段是否还有未执行的串行子任务
+  if (stage.runway !== 'parallel' && ctx.stageTaskIndex < stage.tasks.length) {
+    return advance(binding.pipeId)
+  }
+  // 进入下一阶段
+  ctx.current++; ctx.stageTaskIndex = 0; ctx.stageIds = []; ctx.running = 0
+  await advance(binding.pipeId)
 }
 
 /** 停止流水线及其下所有任务。 */
@@ -126,7 +167,7 @@ export async function stopPipeline(pipeId) {
     return { ok: true }
   }
   const { stopTask } = await import('./executor.js')
-  for (const id of (ctx.pendingIds || [])) stopTask(id)
+  for (const id of (ctx.stageIds || [])) stopTask(id)
   for (const [tid, b] of taskBinding) if (b.pipeId === pipeId) stopTask(tid)
   run("UPDATE hispipe SET status='STOPPED', end_time=datetime('now') WHERE id=?", [pipeId])
   runningPipes.delete(pipeId)

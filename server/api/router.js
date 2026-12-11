@@ -6,6 +6,7 @@ import { all, get, run, audit } from '../db.js'
 import { STATUS, startTask, stopTask, readLog, subscribeLog, subscribeState, runningCount } from '../executor.js'
 import { startPipeline, stopPipeline } from '../pipeline.js'
 import { validateCron, preview, syncTaskCron, syncPipeCron } from '../scheduler.js'
+import { scanCases, getCase, ensureRunTask, EASYTEST_ROOT, PYTHON_BIN } from '../easytest.js'
 
 const json = (res, data, code = 200) => {
   res.writeHead(code, {
@@ -121,6 +122,38 @@ export async function handleApi(req, res, url) {
   // 我们的 json() 直接返回业务对象；前端 axios 拿 response.status=200，response.data 即对象。
   // 因此错误也用 HTTP 200 包裹 code/message，避免前端弹 axios error。
 
+  // ===== EasyTest(Python) 用例扫描 / 运行 =====
+  if (path === '/api/v1/easytest/config') {
+    return json(res, { code: 0, data: { root: EASYTEST_ROOT, python: PYTHON_BIN } })
+  }
+  if (path === '/api/v1/easytest/scan' && method === 'POST') {
+    try {
+      const r = scanCases()
+      return json(res, { code: 0, data: r, message: `扫描完成：${r.scanned} 个用例` })
+    } catch (e) {
+      return json(res, { code: 1, message: `扫描失败：${e.message}` })
+    }
+  }
+  if (path === '/api/v1/easytest/run' && method === 'POST') {
+    const b = await bodyOf(req)
+    let ids = b.ids || (b.id != null ? [b.id] : [])
+    if (typeof ids === 'string') ids = ids.split(',').map(s => s.trim()).filter(Boolean)
+    if (!ids.length) return json(res, { code: 1, message: '请选择要运行的用例' })
+    const cases = []
+    for (const id of ids) {
+      const c = getCase(id)
+      if (c) cases.push(c)
+    }
+    if (!cases.length) return json(res, { code: 1, message: '未找到对应用例' })
+    const runMode = b.run_mode === '定时任务' ? '定时任务' : '手动'
+    const taskName = b.task_name || `EasyTest_${cases.length}用例_${Date.now()}`
+    const { name } = ensureRunTask(cases, { name: taskName, collectOnly: !!b.collect_only })
+    const r = startTask(name, { runMode, owner: b.owner || '手动', param: { CASE_IDS: ids.join(',') } })
+    return json(res, r.ok
+      ? { code: 0, data: { id: r.id, name, cases: cases.map(c => ({ id: c.id, name: c.name, selector: c.trace })) }, message: '已启动' }
+      : { code: 1, message: r.error })
+  }
+
   // ===== 状态/握手 =====
   if (path === '/api/v1/info' || path === '/api/workbench/info') {
     return json(res, { name: 'dsh-taskflow', version: '1.0.0', running: runningCount() })
@@ -137,8 +170,19 @@ export async function handleApi(req, res, url) {
     })
   }
 
-  // ===== 登录（本地模式：直接放行，返回灭菌用户） =====
-  if (path === '/api/v1/user/me' || path === '/api/v1/user/info' || path === '/api/v1/user') {
+  // ===== 登录（本地模式：任意账号密码直接放行） =====
+  if (path === '/api/v1/login' && method === 'POST') {
+    return json(res, {
+      code: 0, message: 'ok',
+      data: {
+        token: 'local-mode-token',
+        username: 'admin', name: 'admin', role: '超级管理员', roles: ['超级管理员'],
+        menus: [], authorities: [], projects: [],
+      },
+    })
+  }
+  if (path === '/api/v1/logout') return json(res, { code: 0, message: 'ok' })
+  if (path === '/api/v1/user/me' || path === '/api/v1/user/info' || (path === '/api/v1/user' && method === 'GET')) {
     return json(res, { id: 1, username: 'admin', name: 'admin', role: '超级管理员', roles: ['超级管理员'] })
   }
   if (path === '/api/v1/user' && method === 'POST') {
@@ -194,7 +238,7 @@ export async function handleApi(req, res, url) {
     const id = path.split('/').pop()
     if (method === 'DELETE') return json(res, taskApi.remove(id))
   }
-  if (path.startsWith('/api/v1/task/') && method === 'GET') {
+  if (path.startsWith('/api/v1/task/') && method === 'GET' && path !== '/api/v1/task/status') {
     const name = decodeURIComponent(path.slice('/api/v1/task/'.length))
     if (name && !/^\d+$/.test(name)) return json(res, { code: 0, data: get('SELECT * FROM task WHERE name=?', [name]) || {} })
   }
@@ -287,9 +331,38 @@ export async function handleApi(req, res, url) {
     }
   }
 
-  // 用例菜单/模块/标签 —— 返回聚合，避免前端报错
-  if (path.match(/^\/api\/v1\/testcase\/(menu|meau|module)$/) || path === '/api/v1/mark' || path === '/api/v1/tool/menu') {
-    return json(res, { code: 0, data: all('SELECT DISTINCT module name FROM testcase WHERE module<>""'), total: 0 })
+  // 用例菜单/模块/标签 —— 基于扫描入库的 module 字段构建树
+  if (path.match(/^\/api\/v1\/testcase\/(menu|meau|module)(\/tree)?$/)) {
+    const isTree = path.endsWith('/tree')
+    const proj = q.project || ''
+    const rows = all("SELECT DISTINCT module FROM testcase WHERE module IS NOT NULL AND module<>''" + (proj ? ' AND project=?' : ''), proj ? [proj] : [])
+    // 收集所有层级目录（common/testcases/protocol/cifs -> common, common/testcases, ...）
+    const names = new Set()
+    for (const r of rows) {
+      const segs = String(r.module).split('/')
+      for (let i = 1; i <= segs.length; i++) names.add(segs.slice(0, i).join('/'))
+    }
+    const sorted = [...names].sort()
+    const idOf = new Map(sorted.map((n, i) => [n, i + 1]))
+    const list = sorted.map((n) => {
+      const parentPath = n.includes('/') ? n.split('/').slice(0, -1).join('/') : ''
+      return { id: idOf.get(n), name: n.split('/').pop(), father: parentPath ? idOf.get(parentPath) : -1, path: n }
+    })
+    if (isTree) {
+      const nodeMap = new Map(sorted.map(n => [n, { id: idOf.get(n), name: n.split('/').pop(), childs: [] }]))
+      const roots = []
+      for (const n of sorted) {
+        const node = nodeMap.get(n)
+        const parentPath = n.includes('/') ? n.split('/').slice(0, -1).join('/') : ''
+        if (parentPath && nodeMap.has(parentPath)) nodeMap.get(parentPath).childs.push(node)
+        else roots.push(node)
+      }
+      return json(res, { code: 0, data: roots })
+    }
+    return json(res, { code: 0, data: list.map(({path, ...m}) => m), total: list.length })
+  }
+  if (path === '/api/v1/mark' || path === '/api/v1/tool/menu') {
+    return json(res, { code: 0, data: all("SELECT DISTINCT module name FROM testcase WHERE module<>''"), total: 0 })
   }
 
   // ===== 审计日志 =====

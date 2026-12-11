@@ -160,6 +160,14 @@ function migrate() {
     created_at TEXT DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS testcase_module (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT DEFAULT '',
+    name TEXT DEFAULT '',
+    father INTEGER DEFAULT -1,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS bug (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project TEXT DEFAULT '',
@@ -191,6 +199,26 @@ function migrate() {
     created_at TEXT DEFAULT (datetime('now'))
   );
   `)
+  // 兼容已有 DB：给 testcase 补齐 platform-server 前端用到的字段
+  const testcaseExtra = {
+    case_type: "TEXT DEFAULT 'function'",
+    father: "TEXT DEFAULT ''",
+    precondition: "TEXT DEFAULT ''",
+    module_id: 'INTEGER DEFAULT 0',
+    automated: 'INTEGER DEFAULT 1',
+    marks: "TEXT DEFAULT '[]'",
+    uid: "TEXT DEFAULT ''",
+    utime: "TEXT DEFAULT ''",
+    auto_id: "TEXT DEFAULT ''",
+    desc: "TEXT DEFAULT ''",
+    updated_at: "TEXT DEFAULT (datetime('now'))",
+  }
+  const cols = new Set(db.prepare('PRAGMA table_info(testcase)').all().map(r => r.name))
+  for (const [col, def] of Object.entries(testcaseExtra)) {
+    if (!cols.has(col)) {
+      try { db.exec(`ALTER TABLE testcase ADD COLUMN ${col} ${def}`) } catch { /* 忽略 */ }
+    }
+  }
 }
 
 /** 通用查询助手：返回对象数组。 */

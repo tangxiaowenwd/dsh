@@ -117,10 +117,15 @@ function buildEnv(task, extraParam = {}) {
 /** 执行单条 shell 命令，返回 Promise<{code, output}>。 */
 function runCommand(script, env, histaskId, onAbort, logFile) {
   return new Promise((resolve) => {
-    const shell = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh'
+    // Windows 下用绝对路径，避免 cwd 切到其它盘符后 PATH 找不到 cmd.exe
+    const shell = process.platform === 'win32'
+      ? (process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe')
+      : '/bin/sh'
     const args = process.platform === 'win32' ? ['/d', '/c', script] : ['-c', script]
     const child = spawn(shell, args, {
       env,
+      // cwd 固定在 data/（C 盘）：Windows 下若 cwd 在 D 盘，PATH 查找 cmd.exe 会失败。
+      // easytest 用例的工作目录由命令脚本内的 `cd /d` 前缀切换。
       cwd: DATA_DIR,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
