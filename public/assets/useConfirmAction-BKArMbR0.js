@@ -1,0 +1,1 @@
+import{az as o}from"./index-eOvNymce.js";const a=()=>({confirm:async(t,n="提示",r={})=>{try{return await o.confirm(t,n,{confirmButtonText:"确定",cancelButtonText:"取消",type:"warning",...r}),!0}catch{return!1}}});export{a as u};

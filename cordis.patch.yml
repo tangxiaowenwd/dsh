@@ -1,0 +1,7 @@
+# dsh-taskflow bundle patch —— 把工作台宿主半插入 profile 插件树。
+# 安装后由 `dsh plugin add` 合并；也可手工加到 profile 的 cordis.patch.yml。
+- insert:
+    - id: dsh-taskflow
+      name: dsh-taskflow
+      config:
+        port: 8899

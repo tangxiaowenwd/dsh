@@ -1,0 +1,43 @@
+{
+  "name": "dsh-taskflow",
+  "version": "1.0.0",
+  "description": "DSH 任务与流水线管理工作台插件 —— 由 platform-server（测之利器）移植，本地 shell 执行 + SQLite，无 Jenkins 依赖",
+  "type": "module",
+  "main": "./lib/index.js",
+  "bin": {
+    "dsh-taskflow": "./lib/cli.js"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "server",
+    "public",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "task",
+    "pipeline",
+    "cicd",
+    "local-executor"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
